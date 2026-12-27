@@ -135,7 +135,7 @@ index b3891db..c4502fb 100644
                      format!("{:+.1} m", self.sea_level_offset),
                      Action::AdjustSeaLevelOffset,
 -                    "Adjust global ocean & water quad height (-50.0 m .. +120.0 m, auto-restores on Reset/Unload)",
-+                    "Adjust global ocean & water height (-500.0 m .. +120.0 m; includes waves, culling grid, buoyancy & horizon)",
++                    "Adjust global water height (-500 m to +120 m; waves, grid, buoyancy & horizon)",
                      true,
                  ));
                  items.push(MenuItem::slider(
