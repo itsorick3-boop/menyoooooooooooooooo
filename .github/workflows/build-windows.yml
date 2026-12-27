@@ -1,0 +1,70 @@
+name: Menyoo DX12 Windows x64 Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: menyoo-windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test and package Menyoo DX12 4.3.2
+    runs-on: windows-latest
+    steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@v4
+
+      - name: Checkout controller-fixed Menyoo 4.3.2 source
+        uses: actions/checkout@v4
+        with:
+          repository: UnknownSafe/menyoo-dx12
+          ref: host-runtime-input
+          path: upstream
+
+      - name: Apply and verify -500 m water patch
+        shell: pwsh
+        run: |
+          git -C upstream apply --check patches/water-500.patch
+          git -C upstream apply patches/water-500.patch
+          git -C upstream diff --check
+          if (-not (Select-String -Path upstream/src/menu/world.rs -Pattern 'Remove All Water \(-500 m\)' -Quiet)) {
+            throw 'The -500 m preset was not found after patching.'
+          }
+          Write-Host 'Controller fix source and water patch are staged.'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream
+
+      - name: Run workspace tests
+        working-directory: upstream
+        shell: pwsh
+        run: cargo test --workspace -- --test-threads=1
+
+      - name: Build all Windows x64 install modes and package ZIPs
+        working-directory: upstream
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\scripts\package-release.ps1 -Version 'v4.3.2-LMB091-water500' -OutDir '.\release-dist' -BuildAllModes -PackageOnlineStandalone -NamesPath 'none' -CardsPackZip 'none'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload installable Windows x64 ZIPs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Menyoo-DX12-v4.3.2-LMB091-water500-Windows-x64
+          path: |
+            upstream/release-dist/Menyoo-DX12-*-Windows-x64.zip
+            upstream/release-dist/Menyoo-Online-*-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
