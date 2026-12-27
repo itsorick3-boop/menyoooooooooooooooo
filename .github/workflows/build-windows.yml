@@ -30,8 +30,8 @@ jobs:
       - name: Apply and verify -500 m water patch
         shell: pwsh
         run: |
-          git -C upstream apply --check patches/water-500.patch
-          git -C upstream apply patches/water-500.patch
+          git -C upstream apply --check ../patches/water-500.patch
+          git -C upstream apply ../patches/water-500.patch
           git -C upstream diff --check
           if (-not (Select-String -Path upstream/src/menu/world.rs -Pattern 'Remove All Water \(-500 m\)' -Quiet)) {
             throw 'The -500 m preset was not found after patching.'
