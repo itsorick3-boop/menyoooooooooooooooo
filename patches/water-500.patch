@@ -1,0 +1,149 @@
+diff --git a/src/config.rs b/src/config.rs
+index f51b7fe..8123137 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -4769,7 +4769,7 @@ impl StartupPreset {
+                     }
+                 }
+                 ("cheats", "sea_level_offset") | ("performance", "sea_level_offset") => {
+-                    if let Some(val) = f(-50.0, 120.0) {
++                    if let Some(val) = f(-500.0, 120.0) {
+                         p.sea_level_offset = val;
+                     }
+                 }
+@@ -5085,7 +5085,7 @@ impl StartupPreset {
+             self.world_gravity.clamp(0.05, 2.50),
+             b(self.moon_gravity),
+             self.world_time_scale.clamp(0.10, 2.00),
+-            self.sea_level_offset.clamp(-50.0, 120.0),
++            self.sea_level_offset.clamp(-500.0, 120.0),
+             b(self.unlock_cash_caps),
+             b(self.first_person_in_vehicle_only),
+             b(self.disable_vignette),
+diff --git a/src/hook.rs b/src/hook.rs
+index 2a651cd..a7b635d 100644
+--- a/src/hook.rs
++++ b/src/hook.rs
+@@ -18775,7 +18775,7 @@ fn step_extra_powers_and_photo_freeze(
+     if sea_off_bits != 0 && tick % 30 == 0 {
+         let sea_off = f32::from_bits(sea_off_bits);
+         if sea_off.is_finite() && sea_off.abs() >= 0.01 {
+-            let clamped = sea_off.clamp(-50.0, 120.0);
++            let clamped = sea_off.clamp(-500.0, 120.0);
+             write_native_water_height_offset(base, rvas, clamped);
+             write_water_level_vfx(base, rvas, clamped);
+             if clamped > 0.05 {
+@@ -61498,7 +61498,7 @@ fn restore_water_quads_snapshot_only() {
+ /// rendering, wave sampling, spatial culling grid AABBs, static-occlusion bypass, and buoyancy —
+ /// adds this exact float directly without double-counting unmodified `WaterQuad` heights!
+ fn write_native_water_height_offset(base: u64, rvas: &RvaTable, offset: f32) {
+-    let clamped = offset.clamp(-50.0, 120.0);
++    let clamped = offset.clamp(-500.0, 120.0);
+     if rvas.fn_set_water_height_offset != 0 {
+         // SAFETY: verified 1-arg float `vmovss [g_water_height_offset], xmm0; ret`.
+         let set_off: extern "system" fn(f32) =
+@@ -61540,7 +61540,7 @@ fn write_water_level_vfx(base: u64, rvas: &RvaTable, offset: f32) {
+         bk.vfx_addr = addr;
+         bk.orig_vfx = trainer::safe_read::<f32>(addr as usize).unwrap_or(0.0);
+     }
+-    let _ = trainer::safe_write::<f32>(addr as usize, offset.clamp(-50.0, 120.0));
++    let _ = trainer::safe_write::<f32>(addr as usize, offset.clamp(-500.0, 120.0));
+ }
+ 
+ /// Captures a 100% lossless snapshot of `g_WaterManager` (`quads`, `tiles[60][68]`, ocean template quad,
+@@ -61838,7 +61838,7 @@ fn maintain_water_flood_window(base: u64, rvas: &RvaTable, offset: f32) {
+ }
+ 
+ fn apply_set_sea_level_offset(base: u64, rvas: &RvaTable, offset: f32) {
+-    let clamped = offset.clamp(-50.0, 120.0);
++    let clamped = offset.clamp(-500.0, 120.0);
+     // Keep legacy WaterQuad.z mutations clean so `g_water_height_offset` never double-counts!
+     restore_water_quads_snapshot_only();
+     SEA_LEVEL_OFFSET_BITS.store(clamped.to_bits(), Ordering::Relaxed);
+@@ -61854,6 +61854,9 @@ fn apply_set_sea_level_offset(base: u64, rvas: &RvaTable, offset: f32) {
+             let _ = apply_water_flood_window_at(base, rvas, 0.0, 0.0, clamped);
+         }
+     } else if clamped < -0.05 {
++        // Snapshot the original manager and horizon before writing the negative VFX offset.
++        // Otherwise Reset can restore native water while leaving the outer horizon displaced.
++        let _ = ensure_water_flood_backup(base, rvas);
+         restore_water_flood_world_and_vfx(false);
+         write_water_level_vfx(base, rvas, clamped);
+         if let Some((wm, _, _)) = ensure_water_quads_snapshotted(base, rvas) {
+@@ -116691,7 +116694,7 @@ mod tests {
+         let _guard = crate::TEST_INPUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+         use std::sync::atomic::{AtomicU32, Ordering};
+ 
+-        // 1. Native sea level height offset invokes `fn_set_water_height_offset` cleanly and clamps [-50, 120].
++        // 1. Native sea level height offset invokes `fn_set_water_height_offset` cleanly and clamps [-500, 120].
+         static WATER_BITS: AtomicU32 = AtomicU32::new(0);
+         extern "system" fn mock_set_water(off: f32) {
+             WATER_BITS.store(off.to_bits(), Ordering::Relaxed);
+@@ -116704,7 +116707,9 @@ mod tests {
+         write_native_water_height_offset(fake_base, &wr, 500.0);
+         assert!((f32::from_bits(WATER_BITS.load(Ordering::Relaxed)) - 120.0).abs() < 1e-5);
+         write_native_water_height_offset(fake_base, &wr, -200.0);
+-        assert!((f32::from_bits(WATER_BITS.load(Ordering::Relaxed)) + 50.0).abs() < 1e-5);
++        assert!((f32::from_bits(WATER_BITS.load(Ordering::Relaxed)) + 200.0).abs() < 1e-5);
++        write_native_water_height_offset(fake_base, &wr, -1000.0);
++        assert!((f32::from_bits(WATER_BITS.load(Ordering::Relaxed)) + 500.0).abs() < 1e-5);
+ 
+         // Fallback direct float write when `fn_set_water_height_offset == 0`
+         let mut water_global: f32 = 0.0;
+diff --git a/src/menu/mod.rs b/src/menu/mod.rs
+index d757ab4..b47f7de 100644
+--- a/src/menu/mod.rs
++++ b/src/menu/mod.rs
+@@ -9225,7 +9225,7 @@ impl MenyooState {
+         if (self.world_time_scale - 1.0).abs() > 0.02 {
+             let _ = hook::enqueue(MainThreadCmd::SetTimeScale(self.world_time_scale));
+         }
+-        self.sea_level_offset = p.sea_level_offset.clamp(-50.0, 120.0);
++        self.sea_level_offset = p.sea_level_offset.clamp(-500.0, 120.0);
+         if self.sea_level_offset.abs() > 0.05 {
+             let _ = hook::enqueue(MainThreadCmd::SetSeaLevelOffset(self.sea_level_offset));
+         }
+@@ -16814,11 +16814,11 @@ impl MenyooState {
+             }
+             Action::AdjustSeaLevelOffset => {
+                 let step = if step_dir == 0 { 2.0 } else { (step_dir as f32) * 2.0 };
+-                self.sea_level_offset = (self.sea_level_offset + step).clamp(-50.0, 120.0);
++                self.sea_level_offset = (self.sea_level_offset + step).clamp(-500.0, 120.0);
+                 let _ = hook::enqueue(MainThreadCmd::SetSeaLevelOffset(self.sea_level_offset));
+             }
+             Action::SetSeaLevelPreset(m) => {
+-                self.sea_level_offset = (m as f32).clamp(-50.0, 120.0);
++                self.sea_level_offset = (m as f32).clamp(-500.0, 120.0);
+                 if m == 0 {
+                     let _ = hook::enqueue(MainThreadCmd::ResetWaterAndSeaLevel);
+                 } else {
+diff --git a/src/menu/world.rs b/src/menu/world.rs
+index b3891db..c4502fb 100644
+--- a/src/menu/world.rs
++++ b/src/menu/world.rs
+@@ -40,7 +40,7 @@ impl MenyooState {
+                 items.push(MenuItem::submenu(
+                     "Water Level",
+                     SubmenuId::WaterSeaLevel,
+-                    "Raise or drain global sea level (-50m .. +120m) & ocean storm waves!",
++                    "Raise or drain global sea level (-500m .. +120m) & ocean storm waves!",
+                     true,
+                 ));
+                 let ml_lbl = if self.mission_catalog.is_empty() {
+@@ -408,7 +408,7 @@ impl MenyooState {
+                     "Sea Level Offset (m)",
+                     format!("{:+.1} m", self.sea_level_offset),
+                     Action::AdjustSeaLevelOffset,
+-                    "Adjust global ocean & water quad height (-50.0 m .. +120.0 m, auto-restores on Reset/Unload)",
++                    "Adjust global ocean & water height (-500.0 m .. +120.0 m; includes waves, culling grid, buoyancy & horizon)",
+                     true,
+                 ));
+                 items.push(MenuItem::slider(
+@@ -431,6 +431,7 @@ impl MenyooState {
+                 items.push(MenuItem::option("Rooftop Flood (+25 m)", Action::SetSeaLevelPreset(25), "Floods multi-story buildings & overpasses (+25.0 m)", true));
+                 items.push(MenuItem::option("Atlantis Deep Flood (+60 m)", Action::SetSeaLevelPreset(60), "Extreme city-wide ocean flood (+60.0 m)", true));
+                 items.push(MenuItem::option("Drain Ocean (-50 m)", Action::SetSeaLevelPreset(-50), "Drops ocean level -50.0 m to explore the dry seabed!", true));
++                items.push(MenuItem::option("Remove All Water (-500 m)", Action::SetSeaLevelPreset(-500), "Lowers global water surfaces, waves, buoyancy and the outer ocean horizon by 500 m!", true));
+             }
+ 
+             SubmenuId::ZombieApocalypse => {
